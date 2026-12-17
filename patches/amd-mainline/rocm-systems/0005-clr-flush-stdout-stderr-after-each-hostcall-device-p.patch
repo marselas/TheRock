@@ -1,0 +1,40 @@
+From f0a15c47b79370fd792a815eb598b04435866274 Mon Sep 17 00:00:00 2001
+From: Herbert Marselas <marselas@gmail.com>
+Date: Wed, 16 Dec 2026 23:54:50 -0800
+Subject: [PATCH] clr: flush stdout/stderr after each hostcall device printf
+
+handlePrintf / handlePrintfDelayed wrote device printf output with vfprintf and never flushed,
+unlike the PAL and ROCm PrintfDbg paths. On Windows amdhip64 links the CRT statically, so the
+buffer is private to the runtime: a process that fail-fasts after a device abort (abort() ->
+__fastfail, no DLL detach) lost the kernel's last diagnostic. CUDA's driver delivers it.
+DEM-Engine's DEME_ABORT_KERNEL (printf + trap) is that case.
+---
+ projects/clr/rocclr/device/devhcprintf.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/projects/clr/rocclr/device/devhcprintf.cpp b/projects/clr/rocclr/device/devhcprintf.cpp
+index d9444a4178a..2cefedec5b2 100644
+--- a/projects/clr/rocclr/device/devhcprintf.cpp
++++ b/projects/clr/rocclr/device/devhcprintf.cpp
+@@ -233,6 +233,10 @@ void handlePrintf(uint64_t* output, const uint64_t* input, uint64_t len) {
+   }
+ 
+   *output = format(stream, input, end);
++  // Flush per message, as the PAL/ROCm PrintfDbg paths already do (palprintf.cpp, rocprintf.cpp). On Windows
++  // the runtime links the CRT statically, so this stdout buffer is private to amdhip64: an app that
++  // fail-fasts after a device abort (abort() -> __fastfail, no DLL detach) lost the kernel's diagnostic.
++  fflush(stream);
+ }
+ 
+ // Extract the format string hash and the format string.
+@@ -286,6 +290,7 @@ void handlePrintfDelayed(const uint64_t* input, uint64_t len, uint64_t control)
+   }
+ 
+   format(stream, input, end);
++  fflush(stream);  // see handlePrintf
+ }
+ 
+ }  // namespace amd
+-- 
+2.56.0.windows.4
+
